@@ -1,0 +1,985 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Startup Manager</title>
+<style>
+  /* --chrome must match kDarkChrome / kLightChrome in main.cpp: the window shows it before the page. */
+  :root {
+    color-scheme: dark;
+    --chrome: #17191e;
+    --surface: #1f2229;
+    --popup: #262a32;
+    --popup-line: #363b46;
+    --line: #2b2f37;
+    --hover: #262a31;
+    --press: #2f343d;
+    --field: #1a1d23;
+    --ink: #e4e7ec;
+    --ink-2: #c3c9d4;
+    --muted: #8a909b;
+    --faint: #5f6570;
+    --accent: #4c9bf0;
+    --accent-ink: #0b1a2c;
+    --accent-soft: rgb(76 155 240 / .14);
+    --bad: #eb6263;
+    --bad-soft: rgb(235 98 99 / .13);
+    --shadow: 0 10px 28px rgb(0 0 0 / .45), 0 1px 3px rgb(0 0 0 / .35);
+  }
+  :root.light {
+    color-scheme: light;
+    --chrome: #eef0f3;
+    --surface: #ffffff;
+    --popup: #ffffff;
+    --popup-line: #d9dde3;
+    --line: #e2e5ea;
+    --hover: #f4f6f8;
+    --press: #e9ecf0;
+    --field: #f7f8fa;
+    --ink: #1c1f24;
+    --ink-2: #3a4049;
+    --muted: #686f7b;
+    --faint: #a0a6b0;
+    --accent: #1f6fd1;
+    --accent-ink: #ffffff;
+    --accent-soft: rgb(31 111 209 / .1);
+    --bad: #cf3a3b;
+    --bad-soft: rgb(207 58 59 / .09);
+    --shadow: 0 10px 28px rgb(0 0 0 / .14), 0 1px 3px rgb(0 0 0 / .12);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  html:not(.ready) body { opacity: 0; }  /* until "init" says which theme: the window's color shows */
+  body {
+    overflow: hidden; background: var(--chrome); color: var(--ink); cursor: default; user-select: none;
+    font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  .ico { font: normal 14px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+  .grow { flex: 1; }
+  .num { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  /* ---- top bar ---- */
+  #bar { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 12px 0 18px; min-width: 0; }
+  #brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: 6px; }
+  #brand > .ico { font-size: 17px; color: var(--accent); }
+  #brand h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  #admin-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 10px;
+    background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
+  #admin-badge .ico { font-size: 12px; }
+  .seg { flex: none; display: flex; padding: 2px; border-radius: 7px; background: var(--field); border: 1px solid var(--line); }
+  .seg button { border: 0; background: none; padding: 3px 10px; border-radius: 5px; color: var(--muted); white-space: nowrap; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { background: var(--press); color: var(--ink); }
+  .seg .n { margin-left: 6px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .seg button.on .n { color: var(--muted); }
+  .seg button[data-f="missing"].has .n { color: var(--bad); }
+  #search { flex: 0 1 220px; min-width: 110px; display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--field); }
+  #search:focus-within { border-color: var(--accent); }
+  #search .ico { color: var(--muted); font-size: 12px; }
+  #q { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0; }
+  #q::placeholder { color: var(--faint); }
+  #q::-webkit-search-cancel-button { display: none; }
+  .icon-btn { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px;
+    background: none; color: var(--ink-2); }
+  .icon-btn:hover { background: var(--hover); }
+  .icon-btn:active { background: var(--press); }
+  #refresh-btn.busy .ico { animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #admin-bar { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 18px 4px; padding: 8px 12px;
+    border-radius: 8px; background: var(--accent-soft); color: var(--ink-2); }
+  #admin-bar > .ico { color: var(--accent); }
+  .link { border: 0; background: none; padding: 0; color: var(--accent); white-space: nowrap; }
+  .link:hover { text-decoration: underline; }
+
+  /* ---- the list ---- */
+  #list { flex: 1; overflow: auto; padding: 4px 18px 28px; }
+  #list > * { max-width: 1180px; }
+  .loading, .nothing { padding: 40px 4px; color: var(--muted); text-align: center; max-width: none; }
+  .hint { margin: 10px 0 0; padding: 10px 14px; border-radius: 8px; background: var(--bad-soft); color: var(--ink-2); }
+  .group { margin-top: 18px; }
+  .group-head { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; min-width: 0; }
+  .group-head > .ico { color: var(--muted); font-size: 15px; }
+  .group-head h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .group-head .sub { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .group-head .count { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+  .check input { margin: 0; accent-color: var(--accent); }
+  .rows { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow: hidden; }
+  .empty { padding: 14px 16px; color: var(--faint); }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row-head { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 170px) 130px 16px 40px 32px;
+    align-items: center; column-gap: 12px; min-height: 56px; padding: 8px 8px 8px 14px; }
+  .row-head:hover, .row.open .row-head { background: var(--hover); }
+  .row.busy { opacity: .45; pointer-events: none; }
+  .app-icon { width: 32px; height: 32px; display: grid; place-items: center; }
+  .app-icon img { width: 28px; height: 28px; }
+  .app-icon .ico { font-size: 22px; color: var(--faint); }
+  .app-icon.gone .ico { color: var(--bad); font-size: 20px; }
+  .names { min-width: 0; }
+  .title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .title b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmd-line { margin-top: 2px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { flex: none; padding: 0 7px; border-radius: 9px; font-size: 11px; line-height: 18px; background: var(--press); color: var(--muted); white-space: nowrap; }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .pub, .scope { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.off .app-icon, .row.off .names, .row.off .pub { opacity: .5; }
+  .lock { color: var(--muted); font-size: 13px; text-align: center; }
+  .switch { position: relative; width: 40px; height: 20px; padding: 0; border: 1px solid var(--muted); border-radius: 10px; background: none; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%;
+    background: var(--ink-2); transition: transform .12s; }
+  .switch:hover { background: var(--press); }
+  .switch[aria-checked="true"] { border-color: var(--accent); background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent-ink); }
+  .switch.locked { opacity: .5; }
+  .switch.busy { opacity: .6; }
+  .details { padding: 12px 16px 14px 58px; border-top: 1px solid var(--line); background: var(--field); }
+  .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; user-select: text; cursor: text; overflow-wrap: anywhere; }
+  .facts dd.mono { font-family: Consolas, "Microsoft JhengHei UI", monospace; font-size: 12.5px; line-height: 18px; }
+  .facts .bad { color: var(--bad); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px; border: 1px solid var(--popup-line);
+    border-radius: 6px; background: var(--surface); white-space: nowrap; }
+  .btn .ico { font-size: 13px; }
+  .btn:hover { background: var(--hover); }
+  .btn:active { background: var(--press); }
+  .btn:disabled { opacity: .4; pointer-events: none; }
+  .btn.danger { color: var(--bad); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger-fill { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .btn.danger-fill:hover { filter: brightness(1.08); }
+
+  @media (max-width: 900px) {
+    .row-head { grid-template-columns: 32px minmax(0, 1fr) 120px 16px 40px 32px; }
+    .pub { display: none; }
+  }
+  @media (max-width: 760px) {
+    #brand h1 { display: none; }
+    .row-head { grid-template-columns: 32px minmax(0, 1fr) 16px 40px 32px; }
+    .scope { display: none; }
+  }
+
+  /* ---- menu, toast, dialog ---- */
+  #menu { position: fixed; z-index: 20; min-width: 210px; padding: 4px; border-radius: 8px; background: var(--popup);
+    border: 1px solid var(--popup-line); box-shadow: var(--shadow); }
+  .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px;
+    background: none; text-align: left; white-space: nowrap; }
+  .menu-item .ico { width: 16px; font-size: 13px; color: var(--muted); }
+  .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: 0; }
+  .menu-item:disabled { opacity: .4; }
+  .menu-item.danger, .menu-item.danger .ico { color: var(--bad); }
+  .menu-sep { height: 1px; margin: 4px 6px; background: var(--popup-line); }
+  #toast { position: fixed; z-index: 25; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px;
+    max-width: min(640px, calc(100% - 40px)); padding: 10px 16px; border-radius: 8px; background: var(--popup);
+    border: 1px solid var(--popup-line); box-shadow: var(--shadow); }
+  #dialog-back { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(0 0 0 / .35); }
+  #dialog { width: min(460px, calc(100% - 40px)); padding: 20px 22px; border-radius: 12px; background: var(--popup);
+    border: 1px solid var(--popup-line); box-shadow: var(--shadow); }
+  #dialog h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  #dialog p { margin: 0 0 8px; color: var(--ink-2); overflow-wrap: anywhere; }
+  #dialog p.mono { padding: 6px 10px; border-radius: 6px; background: var(--field); color: var(--ink);
+    font: 12.5px/18px Consolas, "Microsoft JhengHei UI", monospace; user-select: text; cursor: text; }
+  #dialog p.note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--popup-line); color: var(--muted); font-size: 12px; }
+  .field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .field select { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--popup-line); background: var(--field); }
+  .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .dialog-foot .left { flex: 1; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <div id="brand"><span class="ico">&#xE7E8;</span><h1 data-t="appName"></h1></div>
+    <span id="admin-badge" hidden><span class="ico">&#xEA18;</span><span data-t="adminBadge"></span></span>
+    <span class="grow"></span>
+    <div id="filter" class="seg">
+      <button data-f="all" tabindex="-1"><span data-t="filters.all"></span><span class="n" id="n-all"></span></button>
+      <button data-f="on" tabindex="-1"><span data-t="filters.on"></span><span class="n" id="n-on"></span></button>
+      <button data-f="off" tabindex="-1"><span data-t="filters.off"></span><span class="n" id="n-off"></span></button>
+      <button data-f="missing" tabindex="-1"><span data-t="filters.missing"></span><span class="n" id="n-missing"></span></button>
+    </div>
+    <label id="search"><span class="ico">&#xE721;</span><input id="q" type="search" spellcheck="false" autocomplete="off" data-ph="searchPh"></label>
+    <button id="refresh-btn" class="icon-btn" tabindex="-1" data-tip="refreshTip"><span class="ico">&#xE72C;</span></button>
+    <button id="settings-btn" class="icon-btn" tabindex="-1" data-tip="settings"><span class="ico">&#xE713;</span></button>
+  </header>
+  <div id="admin-bar" hidden><span class="ico">&#xE72E;</span><span data-t="adminBar"></span><button id="admin-bar-btn" class="link" data-t="restartAdmin"></button></div>
+  <main id="list"></main>
+</div>
+<div id="menu" role="menu" hidden></div>
+<div id="toast" role="status" hidden></div>
+<div id="dialog-back" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
+<script>
+'use strict';
+
+// ---------- core (pure: no DOM) ----------
+// tests/core.test.js cuts out the code between this line and the "page" one below: keep both lines.
+
+const DEFAULTS = { theme: 'system', lang: 'auto', showWindows: false };
+
+// The saved settings, with anything unknown or missing put back to its default.
+function cleanSettings(saved) {
+  const s = { ...DEFAULTS, ...(saved && typeof saved === 'object' ? saved : {}) };
+  if (!['system', 'dark', 'light'].includes(s.theme)) s.theme = DEFAULTS.theme;
+  if (s.lang !== 'auto' && !Object.hasOwn(LANGS, s.lang)) s.lang = DEFAULTS.lang;
+  s.showWindows = s.showWindows === true;
+  for (const k of Object.keys(s)) if (!Object.hasOwn(DEFAULTS, k)) delete s[k];
+  return s;
+}
+
+// ---- words: everything the page says, in each language it speaks ----
+// settings.lang picks one; 'auto' takes the one main.cpp picks from Windows' preferred languages.
+// Every language has every key (tests/core.test.js checks). A function takes what goes in the words.
+const LANGS = { en: 'English', 'zh-TW': '繁體中文' };  // each in its own language
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WORDS = {
+  en: {
+    appName: 'Startup Manager', adminBadge: 'Administrator',
+    filters: { all: 'All', on: 'Enabled', off: 'Disabled', missing: 'Missing' },
+    filterTips: { all: 'Everything that can start with Windows', on: 'Starts with Windows',
+      off: "Turned off: doesn't start with Windows", missing: "Points to a program that isn't there anymore" },
+    searchPh: 'Search', refreshTip: 'Read again (F5)', settings: 'Settings', moreTip: 'More',
+    kinds: { run: 'Registry', folder: 'Startup folders', task: 'Scheduled tasks' },
+    kindNotes: { run: 'Run keys', folder: 'Shortcuts and files', task: 'At sign-in or at startup' },
+    none: 'Nothing here', noMatch: 'Nothing matches.', loading: 'Reading what starts with Windows…',
+    showWindows: n => `Show Windows tasks (${n})`,
+    scopeUser: 'This user', scopeAll: 'All users', scopeAll32: 'All users, 32-bit',
+    atLogon: 'At sign-in', atLogonOf: u => `At ${u}’s sign-in`, atBoot: 'At startup',
+    missingPill: 'Not found', windowsPill: 'Windows',
+    needsAdmin: 'Needs administrator rights to change', cantChange: 'Windows doesn’t let this one be changed',
+    switchOn: 'Starts with Windows. Click to turn it off.', switchOff: 'Turned off. Click to turn it back on.',
+    openLocation: 'Open file location', properties: 'Properties', showShortcut: 'Show in Startup folder',
+    copyCommand: 'Copy command', deleteItem: 'Delete…',
+    dCommand: 'Command', dProgram: 'Program', dDesc: 'Description', dPublisher: 'Publisher', dStarts: 'Starts',
+    dLocation: 'Location', dAbout: 'About', dOffSince: 'Turned off',
+    comHandler: id => `COM handler ${id}`, notFound: 'not found', taskLoc: p => `Task Scheduler › ${p}`,
+    adminBar: 'Items with a lock need administrator rights to change.', restartAdmin: 'Restart as administrator',
+    elevateTitle: 'Administrator rights needed',
+    elevateText: n => `Changing “${n}” needs administrator rights. Restart Startup Manager as administrator? Windows asks first.`,
+    deleteTitle: n => `Delete “${n}”?`,
+    deleteRun: 'Its value is deleted from this registry key:',
+    deleteFolder: 'This file is deleted from the Startup folder:',
+    deleteTask: 'This task is deleted from Task Scheduler:',
+    deleteMissing: 'Its program isn’t there anymore, so it does nothing now.',
+    deleteNote: 'This can’t be undone.',
+    offInstead: 'To keep it but stop it starting with Windows, turn it off instead.',
+    del: 'Delete', cancel: 'Cancel', close: 'Close',
+    failed: {
+      on: (n, e) => `Couldn’t turn on “${n}”: ${e}`,
+      off: (n, e) => `Couldn’t turn off “${n}”: ${e}`,
+      delete: (n, e) => `Couldn’t delete “${n}”: ${e}`,
+    },
+    deleted: n => `Deleted “${n}”`, copied: 'Copied',
+    missingHint: 'These point to programs that aren’t there anymore, so they do nothing at startup. Uninstalled apps often leave them behind; they can usually be deleted.',
+    theme: 'Theme', themeSystem: 'Use system setting', themeDark: 'Dark', themeLight: 'Light',
+    language: 'Language', langSystem: 'Use system setting', version: v => `Version ${v}`,
+    aboutOff: 'Turning an item off is the same switch as Task Manager’s Startup apps: the item stays, and you can turn it back on any time.',
+    date: d => `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`,
+  },
+  'zh-TW': {
+    appName: '開機啟動管理', adminBadge: '系統管理員',
+    filters: { all: '全部', on: '已啟用', off: '已停用', missing: '找不到程式' },
+    filterTips: { all: '所有可能在開機時執行的項目', on: '開機時會執行', off: '已停用：開機時不會執行', missing: '指向已經不存在的程式' },
+    searchPh: '搜尋', refreshTip: '重新讀取 (F5)', settings: '設定', moreTip: '更多',
+    kinds: { run: '登錄檔', folder: '啟動資料夾', task: '排程工作' },
+    kindNotes: { run: 'Run 機碼', folder: '捷徑和檔案', task: '登入或開機時執行' },
+    none: '沒有項目', noMatch: '沒有符合的項目。', loading: '正在讀取開機時會執行的項目…',
+    showWindows: n => `顯示 Windows 內建工作（${n}）`,
+    scopeUser: '目前使用者', scopeAll: '所有使用者', scopeAll32: '所有使用者（32 位元）',
+    atLogon: '登入時', atLogonOf: u => `${u} 登入時`, atBoot: '開機時',
+    missingPill: '找不到程式', windowsPill: 'Windows',
+    needsAdmin: '需要系統管理員權限才能變更', cantChange: 'Windows 不允許變更這個項目',
+    switchOn: '開機時會執行。按一下停用。', switchOff: '已停用。按一下重新啟用。',
+    openLocation: '開啟檔案位置', properties: '內容', showShortcut: '在啟動資料夾中顯示',
+    copyCommand: '複製命令', deleteItem: '刪除…',
+    dCommand: '命令', dProgram: '程式', dDesc: '描述', dPublisher: '發行者', dStarts: '執行時機',
+    dLocation: '位置', dAbout: '說明', dOffSince: '停用時間',
+    comHandler: id => `COM 處理常式 ${id}`, notFound: '找不到', taskLoc: p => `工作排程器 › ${p}`,
+    adminBar: '有鎖頭的項目需要系統管理員權限才能變更。', restartAdmin: '以系統管理員身分重新開啟',
+    elevateTitle: '需要系統管理員權限',
+    elevateText: n => `變更「${n}」需要系統管理員權限。要以系統管理員身分重新開啟嗎？Windows 會先詢問你。`,
+    deleteTitle: n => `刪除「${n}」？`,
+    deleteRun: '會從這個登錄機碼刪除它的值：',
+    deleteFolder: '會從啟動資料夾刪除這個檔案：',
+    deleteTask: '會從工作排程器刪除這個工作：',
+    deleteMissing: '它的程式已經不在了，現在本來就不會執行。',
+    deleteNote: '刪除後無法復原。',
+    offInstead: '只想讓它開機時不執行的話，停用就好，項目會留著。',
+    del: '刪除', cancel: '取消', close: '關閉',
+    failed: {
+      on: (n, e) => `無法啟用「${n}」：${e}`,
+      off: (n, e) => `無法停用「${n}」：${e}`,
+      delete: (n, e) => `無法刪除「${n}」：${e}`,
+    },
+    deleted: n => `已刪除「${n}」`, copied: '已複製',
+    missingHint: '這些項目指向已經不存在的程式，開機時不會有任何作用。通常是解除安裝後留下的，一般可以刪除。',
+    theme: '佈景主題', themeSystem: '跟隨系統', themeDark: '深色', themeLight: '淺色',
+    language: '語言', langSystem: '跟隨系統', version: v => `版本 ${v}`,
+    aboutOff: '停用和工作管理員「啟動應用程式」用的是同一個開關：項目會留著，隨時可以再啟用。',
+    date: d => `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`,
+  },
+};
+
+let uiLang = 'en';
+function setLanguage(l) { uiLang = Object.hasOwn(WORDS, l) ? l : 'en'; }
+// The words for `key` ("a" or "a.b") in the UI language, with `args` put in.
+function tr(key, ...args) {
+  let w = WORDS[uiLang];
+  for (const part of key.split('.')) w = w[part];
+  return typeof w === 'function' ? w(...args) : w;
+}
+
+// ---- items ----
+// main.cpp sends each item as { id, src, name, title, cmd, com, file, missing, on, lock, since, loc,
+// pub, desc, icon, and for tasks trigger, user, about, windows } (see docs/PLAN.md).
+const KINDS = ['run', 'folder', 'task'];
+const FILTERS = ['all', 'on', 'off', 'missing'];
+
+function kindOf(item) {
+  return item.src.startsWith('run-') ? 'run' : item.src.startsWith('folder-') ? 'folder' : 'task';
+}
+
+// The items the settings show: Windows' own tasks only when asked for.
+function shown(items, settings) { return items.filter(i => settings.showWindows || !i.windows); }
+
+function inFilter(item, filter) {
+  return filter === 'on' ? item.on : filter === 'off' ? !item.on : filter === 'missing' ? item.missing : true;
+}
+
+// Every word of `query` is somewhere in the item's name, command, program, publisher or description.
+function matches(item, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = [item.title, item.name, item.cmd, item.file, item.pub, item.desc].join('\n').toLowerCase();
+  return words.every(w => hay.includes(w));
+}
+
+// How many of the shown items each filter has.
+function counts(items, settings) {
+  const list = shown(items, settings);
+  const c = {};
+  for (const f of FILTERS) c[f] = list.filter(i => inFilter(i, f)).length;
+  return c;
+}
+
+function byTitle(a, b) {
+  return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id);
+}
+
+// The list as the page shows it: one group per kind, in KINDS order, each sorted by name.
+function arrange(items, settings, filter, query) {
+  const list = shown(items, settings).filter(i => inFilter(i, filter) && matches(i, query));
+  return KINDS.map(kind => ({ kind, items: list.filter(i => kindOf(i) === kind).sort(byTitle) }));
+}
+
+// "DOMAIN\user" -> "user".
+function userName(u) { return u.slice(u.lastIndexOf('\\') + 1); }
+
+// Whose it is (Run keys, startup folders), or when it runs (tasks).
+function scopeText(item) {
+  if (item.src === 'run-user' || item.src === 'folder-user') return tr('scopeUser');
+  if (item.src === 'run-machine' || item.src === 'folder-common') return tr('scopeAll');
+  if (item.src === 'run-machine32') return tr('scopeAll32');
+  if (item.trigger === 'boot') return tr('atBoot');
+  return item.user ? tr('atLogonOf', userName(item.user)) : tr('atLogon');
+}
+
+function commandText(item) { return item.com ? tr('comHandler', item.cmd) : item.cmd; }
+
+function locationText(item) { return kindOf(item) === 'task' ? tr('taskLoc', item.loc) : item.loc; }
+
+// ---------- page ----------
+
+const $ = id => document.getElementById(id);
+const listEl = $('list'), menuEl = $('menu');
+
+const S = {
+  settings: { ...DEFAULTS }, version: '', winLang: 'en', admin: false,
+  items: null,         // null until the first list arrives
+  icons: [],           // data URLs; an item's icon is an index here
+  loading: false,      // a list was asked for and hasn't come
+  filter: 'all', query: '',
+  open: new Set(),     // ids whose details are shown
+  pending: new Map(),  // id -> { on } or { del }: asked for here, and { done } once main.cpp did it
+  dialog: '',          // which dialog is open ('settings', 'ask'), '' for none
+};
+
+// ---- talking to main.cpp ----
+// To it: one string, a verb and its fields on separate lines. From it: JSON { type: ... }.
+const wv = window.chrome && window.chrome.webview;
+function send(...parts) {
+  if (wv) wv.postMessage(parts.join('\n'));
+  else fakeHost(parts);
+}
+function onHost(d) {
+  switch (d.type) {
+    case 'init': init(d); break;
+    case 'items': onItems(d); break;
+    case 'done': onDone(d); break;
+    case 'failed': onFailed(d); break;
+  }
+}
+if (wv) wv.addEventListener('message', e => onHost(e.data));
+
+// Opened in a browser (to look at the page): a stand-in for main.cpp with made-up items.
+// #zh in the address speaks Chinese, #admin runs "as administrator".
+const fake = { items: null, icons: [] };
+function fakeIcon(color, letter) {
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48">` +
+    `<rect x="4" y="4" width="40" height="40" rx="10" fill="${color}"/><text x="24" y="32" font-family="Segoe UI"` +
+    ` font-size="21" font-weight="700" fill="#fff" text-anchor="middle">${letter}</text></svg>`);
+}
+function fakeData() {
+  const admin = location.hash.includes('admin');
+  const icon = (color, letter) => fake.icons.push(fakeIcon(color, letter)) - 1;
+  const RUN = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  const RUNM = 'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+  const STARTUP = 'C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup';
+  const item = (src, name, o) => ({ id: `${src}:${name}`, src, name, title: name, cmd: '', com: false, file: '', missing: false,
+    on: true, lock: false, since: 0, loc: '', pub: '', desc: '', icon: -1, ...o });
+  const off = Date.UTC(2026, 11, 3, 9, 30);
+  fake.items = [
+    item('run-user', 'Discord', { cmd: '"C:\\Users\\me\\AppData\\Local\\Discord\\Update.exe" --processStart Discord.exe',
+      file: 'C:\\Users\\me\\AppData\\Local\\Discord\\Update.exe', loc: RUN, pub: 'Discord Inc.', desc: 'Discord', icon: icon('#5865f2', 'D') }),
+    item('run-user', 'Steam', { cmd: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent', file: 'C:\\Program Files (x86)\\Steam\\steam.exe',
+      on: false, since: off, loc: RUN, pub: 'Valve Corporation', desc: 'Steam', icon: icon('#1b2838', 'S') }),
+    item('run-user', 'Spotify', { cmd: '"C:\\Users\\me\\AppData\\Roaming\\Spotify\\Spotify.exe" --autostart --minimized',
+      file: 'C:\\Users\\me\\AppData\\Roaming\\Spotify\\Spotify.exe', loc: RUN, pub: 'Spotify Ltd', desc: 'Spotify', icon: icon('#1db954', '♫') }),
+    item('run-user', 'OldSyncTool', { cmd: '"C:\\Program Files\\OldSync\\syncagent.exe" /background',
+      file: 'C:\\Program Files\\OldSync\\syncagent.exe', missing: true, loc: RUN }),
+    item('run-user', 'MicrosoftEdgeAutoLaunch_3D7713D6CFC885DE67F9F8C50D88690A', {
+      cmd: '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --no-startup-window --win-session-start',
+      file: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', on: false, since: off - 864e5 * 40, loc: RUN,
+      pub: 'Microsoft Corporation', desc: 'Microsoft Edge', icon: icon('#0c8ce9', 'e') }),
+    item('run-machine', 'SecurityHealth', { cmd: '%windir%\\system32\\SecurityHealthSystray.exe', file: 'C:\\WINDOWS\\system32\\SecurityHealthSystray.exe',
+      lock: !admin, loc: RUNM, pub: 'Microsoft Corporation', desc: 'Windows Security notification icon', icon: icon('#3b82f6', '⛨') }),
+    item('run-machine', 'RtkAudUService', { cmd: '"C:\\WINDOWS\\System32\\RtkAudUService64.exe" -background',
+      file: 'C:\\WINDOWS\\System32\\RtkAudUService64.exe', lock: !admin, loc: RUNM, pub: 'Realtek Semiconductor', desc: 'Realtek HD Audio Universal Service', icon: icon('#64748b', 'R') }),
+    item('run-machine32', 'RadminVPN', { cmd: '"C:\\Program Files (x86)\\Radmin VPN\\RvControlSvc.exe" /tray', file: 'C:\\Program Files (x86)\\Radmin VPN\\RvControlSvc.exe',
+      lock: !admin, on: false, loc: RUNM.replace('Software\\', 'Software\\WOW6432Node\\'), pub: 'Famatech Corp.', icon: icon('#f59e0b', 'V') }),
+    item('folder-user', 'Notes.lnk', { title: 'Notes', cmd: '"C:\\Users\\me\\AppData\\Local\\Programs\\Notes\\Notes.exe" --hidden',
+      file: 'C:\\Users\\me\\AppData\\Local\\Programs\\Notes\\Notes.exe', loc: STARTUP, pub: 'Notes Labs', desc: 'Notes', icon: icon('#e11d48', 'N') }),
+    item('task', '\\NordVPN scheduled start', { title: 'NordVPN scheduled start', cmd: '"C:\\Program Files\\NordVPN\\NordVPN.exe" --scheduled-start --auto-start',
+      file: 'C:\\Program Files\\NordVPN\\NordVPN.exe', lock: !admin, loc: '\\', pub: 'nordvpn s.a.', desc: 'NordVPN', icon: icon('#4687ff', 'N'),
+      trigger: 'logon', user: 'PC\\me', about: '', windows: false }),
+    item('task', '\\Vendor\\UpdateCheck', { title: 'UpdateCheck', cmd: '"C:\\Program Files\\Vendor\\updater.exe" /check', file: 'C:\\Program Files\\Vendor\\updater.exe',
+      loc: '\\Vendor', pub: 'Vendor Inc.', desc: 'Vendor Updater', icon: icon('#8b5cf6', 'U'), trigger: 'boot', user: '', about: 'Keeps Vendor apps up to date.', windows: false }),
+    item('task', '\\Microsoft\\Windows\\Autochk\\Proxy', { title: 'Proxy', cmd: '"%windir%\\system32\\rundll32.exe" /d acproxy.dll,PerformAutochkOperations',
+      file: 'C:\\WINDOWS\\system32\\acproxy.dll', lock: !admin, loc: '\\Microsoft\\Windows\\Autochk', pub: 'Microsoft Corporation', desc: 'Autochk proxy dll',
+      trigger: 'boot', user: '', about: 'This task collects and uploads autochk SQM data if opted-in to the Microsoft Customer Experience Improvement Program.', windows: true }),
+    item('task', '\\Microsoft\\Windows\\CertificateServicesClient\\UserTask', { title: 'UserTask', cmd: '{58FB76B9-AC85-4E55-AC04-427593B1D060}', com: true,
+      lock: !admin, loc: '\\Microsoft\\Windows\\CertificateServicesClient', trigger: 'logon', user: '', about: 'Certificate Services Client task.', windows: true }),
+  ];
+  return admin;
+}
+function fakeHost(parts) {
+  const reply = d => setTimeout(() => onHost(JSON.parse(JSON.stringify(d))), 60);
+  const list = () => ({ type: 'items', admin: location.hash.includes('admin'), icons: fake.icons, items: fake.items });
+  const [verb, id, value] = parts;
+  if (verb === 'ready') {
+    const admin = fakeData();
+    reply({ type: 'init', version: '0.1.0', winLang: location.hash.includes('zh') ? 'zh-TW' : 'en', state: '', admin });
+    reply(list());
+  } else if (verb === 'list') {
+    reply(list());
+  } else if (verb === 'set') {
+    const it = fake.items.find(i => i.id === id);
+    if (it) { it.on = value === '1'; it.since = it.on ? 0 : Date.now(); }
+    reply({ type: 'done', id, op: value === '1' ? 'on' : 'off' });
+    reply(list());
+  } else if (verb === 'delete') {
+    fake.items = fake.items.filter(i => i.id !== id);
+    reply({ type: 'done', id, op: 'delete' });
+    reply(list());
+  }
+}
+
+// ---- state from main.cpp ----
+function init(d) {
+  S.version = d.version;
+  S.admin = !!d.admin;
+  S.winLang = d.winLang === 'zh-TW' ? 'zh-TW' : 'en';
+  let saved = null;
+  try { saved = JSON.parse(d.state || 'null'); } catch { saved = null; }
+  S.settings = cleanSettings(saved);
+  S.loading = true;
+  applyTheme();
+  applyLanguage();
+  document.documentElement.classList.add('ready');
+}
+
+function saveSettings() { send('state', JSON.stringify(S.settings)); }
+
+function refresh() {
+  S.loading = true;
+  renderBusy();
+  send('list');
+}
+
+function onItems(d) {
+  S.items = Array.isArray(d.items) ? d.items : [];
+  S.icons = Array.isArray(d.icons) ? d.icons : [];
+  S.admin = !!d.admin;
+  S.loading = false;
+  for (const [id, p] of S.pending) if (p.done) S.pending.delete(id);
+  const ids = new Set(S.items.map(i => i.id));
+  for (const id of [...S.open]) if (!ids.has(id)) S.open.delete(id);
+  render();
+}
+
+function itemById(id) { return (S.items || []).find(i => i.id === id); }
+
+function onDone(d) {
+  const p = S.pending.get(d.id);
+  if (p) p.done = true;
+  const it = itemById(d.id);
+  if (d.op === 'delete' && it) toast(tr('deleted', it.title));
+}
+
+function onFailed(d) {
+  S.pending.delete(d.id);
+  const it = itemById(d.id);
+  const name = it ? it.title : d.id;
+  const key = Object.hasOwn(WORDS.en.failed, d.op) ? d.op : 'delete';
+  toast(tr(`failed.${key}`, name, d.error), d.denied && !S.admin ? { label: tr('restartAdmin'), run: () => send('elevate') } : null);
+  render();
+}
+
+// The items as they look now: a switch flipped here shows its new state before the list confirms it.
+function viewItems() {
+  return S.items.map(i => {
+    const p = S.pending.get(i.id);
+    return p && 'on' in p ? { ...i, on: p.on } : i;
+  });
+}
+
+// ---- drawing the list ----
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function glyph(code) { return el('span', 'ico', code); }
+function button(label, code, cls) {
+  const b = el('button', cls);
+  if (code) b.append(glyph(code));
+  b.append(el('span', '', label));
+  return b;
+}
+
+const KIND_GLYPHS = { run: '\uE756', folder: '\uE8B7', task: '\uE823' };
+
+function renderBusy() { $('refresh-btn').classList.toggle('busy', S.loading); }
+
+function render() {
+  renderBusy();
+  $('admin-badge').hidden = !S.admin;
+  for (const b of document.querySelectorAll('#filter button')) b.classList.toggle('on', b.dataset.f === S.filter);
+  if (!S.items) {
+    listEl.textContent = '';
+    if (S.loading) listEl.append(el('div', 'loading', tr('loading')));
+    return;
+  }
+  const items = viewItems();
+  const c = counts(items, S.settings);
+  for (const f of FILTERS) $(`n-${f}`).textContent = c[f];
+  $('filter').querySelector('[data-f="missing"]').classList.toggle('has', c.missing > 0);
+  $('admin-bar').hidden = S.admin || !shown(items, S.settings).some(i => i.lock);
+
+  // Rebuilt each time (there are tens of items): keep the scroll position and the focus.
+  const scroll = listEl.scrollTop;
+  const active = document.activeElement;
+  const focusKey = active && listEl.contains(active) ? active.dataset.key : '';
+  listEl.textContent = '';
+  const narrowed = S.filter !== 'all' || S.query.trim() !== '';
+  if (S.filter === 'missing' && c.missing) listEl.append(el('p', 'hint', tr('missingHint')));
+  const groups = arrange(items, S.settings, S.filter, S.query);
+  const windowsTasks = items.filter(i => i.windows).length;
+  for (const g of groups) {
+    if (narrowed && !g.items.length) continue;
+    const sec = el('section', 'group');
+    const head = el('div', 'group-head');
+    head.append(glyph(KIND_GLYPHS[g.kind]), el('h2', '', tr(`kinds.${g.kind}`)), el('span', 'sub', tr(`kindNotes.${g.kind}`)),
+      el('span', 'count', String(g.items.length)));
+    if (g.kind === 'task' && windowsTasks) {
+      head.append(el('span', 'grow'));
+      const label = el('label', 'check');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.checked = S.settings.showWindows;
+      box.dataset.key = 'show-windows';
+      box.addEventListener('change', () => { S.settings.showWindows = box.checked; saveSettings(); render(); });
+      label.append(box, el('span', '', tr('showWindows', windowsTasks)));
+      head.append(label);
+    }
+    const rows = el('div', 'rows');
+    if (!g.items.length) rows.append(el('div', 'empty', tr('none')));
+    for (const it of g.items) rows.append(rowEl(it));
+    sec.append(head, rows);
+    listEl.append(sec);
+  }
+  if (!listEl.querySelector('.group')) listEl.append(el('div', 'nothing', tr('noMatch')));
+  listEl.scrollTop = scroll;
+  if (focusKey) {
+    const again = [...listEl.querySelectorAll('[data-key]')].find(n => n.dataset.key === focusKey);
+    if (again) again.focus();
+  }
+}
+
+function rowEl(item) {
+  const p = S.pending.get(item.id);
+  const open = S.open.has(item.id);
+  const row = el('div', 'row');
+  row.classList.toggle('off', !item.on);
+  row.classList.toggle('open', open);
+  row.classList.toggle('busy', !!(p && p.del));
+  const head = el('div', 'row-head');
+  head.tabIndex = 0;
+  head.dataset.key = `row:${item.id}`;
+  head.setAttribute('aria-expanded', String(open));
+
+  const icon = el('span', 'app-icon');
+  if (item.missing) { icon.classList.add('gone'); icon.append(glyph('\uE7BA')); }
+  else if (item.icon >= 0 && S.icons[item.icon]) {
+    const img = el('img');
+    img.src = S.icons[item.icon];
+    img.alt = '';
+    img.draggable = false;
+    icon.append(img);
+  } else icon.append(glyph('\uECAA'));
+
+  const names = el('div', 'names');
+  const title = el('div', 'title');
+  const name = el('b', '', item.title);
+  name.title = item.title;
+  title.append(name);
+  if (item.missing) title.append(el('span', 'pill bad', tr('missingPill')));
+  if (item.windows) title.append(el('span', 'pill', tr('windowsPill')));
+  names.append(title, el('div', 'cmd-line', commandText(item) || '—'));
+
+  const pub = el('span', 'pub', item.pub);
+  pub.title = item.pub;
+  const lock = el('span', 'lock ico', item.lock ? '\uE72E' : '');
+  if (item.lock) lock.title = tr(S.admin ? 'cantChange' : 'needsAdmin');
+  const sw = el('button', 'switch');
+  sw.setAttribute('role', 'switch');
+  sw.setAttribute('aria-checked', String(item.on));
+  sw.setAttribute('aria-label', item.title);
+  sw.dataset.key = `sw:${item.id}`;
+  sw.title = item.lock ? lock.title : tr(item.on ? 'switchOn' : 'switchOff');
+  sw.classList.toggle('locked', item.lock);
+  sw.classList.toggle('busy', !!(p && !p.done));
+  sw.addEventListener('click', e => { e.stopPropagation(); toggle(item); });
+  const more = el('button', 'icon-btn');
+  more.append(glyph('\uE712'));
+  more.title = tr('moreTip');
+  more.dataset.key = `more:${item.id}`;
+  more.addEventListener('click', e => { e.stopPropagation(); openMenu(item, { anchor: more }); });
+
+  head.append(icon, names, pub, el('span', 'scope', scopeText(item)), lock, sw, more);
+  head.addEventListener('click', () => toggleOpen(item.id));
+  head.addEventListener('keydown', e => {
+    if (e.target === head && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleOpen(item.id); }
+  });
+  head.addEventListener('contextmenu', e => { e.preventDefault(); openMenu(item, { x: e.clientX, y: e.clientY }); });
+  row.append(head);
+  if (open) row.append(detailsEl(item));
+  return row;
+}
+
+function detailsEl(item) {
+  const box = el('div', 'details');
+  const facts = el('dl', 'facts');
+  const add = (key, value, cls) => {
+    if (!value) return;
+    const dd = el('dd', cls);
+    dd.append(value);
+    facts.append(el('dt', '', tr(key)), dd);
+  };
+  add('dCommand', commandText(item), 'mono');
+  if (item.file) {
+    const f = document.createDocumentFragment();
+    f.append(item.file);
+    if (item.missing) f.append(el('span', 'bad', ` (${tr('notFound')})`));
+    add('dProgram', f, 'mono');
+  }
+  add('dDesc', item.desc);
+  add('dPublisher', item.pub);
+  add('dStarts', scopeText(item));
+  add('dLocation', locationText(item), 'mono');
+  add('dAbout', item.about);
+  if (!item.on && item.since) add('dOffSince', tr('date', new Date(item.since)));
+  const acts = el('div', 'actions');
+  for (const a of actionsFor(item)) {
+    if (a.sep) continue;
+    const b = button(a.label, a.glyph, a.danger ? 'btn danger' : 'btn');
+    b.disabled = !!a.disabled;
+    b.addEventListener('click', a.run);
+    acts.append(b);
+  }
+  box.append(facts, acts);
+  return box;
+}
+
+function toggleOpen(id) {
+  if (S.open.has(id)) S.open.delete(id); else S.open.add(id);
+  render();
+}
+
+// ---- changing items ----
+function toggle(item) {
+  if (item.lock) return locked(item);
+  const on = !item.on;
+  S.pending.set(item.id, { on, done: false });
+  send('set', item.id, on ? '1' : '0');
+  render();
+}
+
+// A locked item was asked to change: as administrator, Windows won't; otherwise offer to become one.
+function locked(item) {
+  if (S.admin) { toast(tr('cantChange')); return; }
+  S.dialog = 'ask';
+  openDialog({
+    title: tr('elevateTitle'), text: [tr('elevateText', item.title)],
+    buttons: [{ label: tr('restartAdmin'), glyph: '\uEA18', kind: 'primary', run: () => send('elevate') }, { label: tr('cancel') }],
+  });
+}
+
+function askDelete(item) {
+  if (item.lock) return locked(item);
+  const kind = kindOf(item);
+  const text = kind === 'run' ? [tr('deleteRun'), { mono: item.loc }]
+    : kind === 'folder' ? [tr('deleteFolder'), { mono: `${item.loc}\\${item.name}` }]
+    : [tr('deleteTask'), { mono: item.name }];
+  if (item.missing) text.push(tr('deleteMissing'));
+  text.push(item.on && !item.missing ? `${tr('deleteNote')} ${tr('offInstead')}` : tr('deleteNote'));
+  S.dialog = 'ask';
+  openDialog({
+    title: tr('deleteTitle', item.title), text,
+    buttons: [
+      { label: tr('del'), kind: 'danger-fill', run: () => {
+        S.pending.set(item.id, { del: true, done: false });
+        send('delete', item.id);
+        render();
+      } },
+      { label: tr('cancel'), focus: true },
+    ],
+  });
+}
+
+// What can be done with an item: the ⋯ menu and the details' buttons.
+function actionsFor(item) {
+  const hasFile = !!item.file && !item.missing;
+  const list = [
+    { label: tr('openLocation'), glyph: '\uE838', disabled: !hasFile, run: () => send('open', item.file) },
+    { label: tr('properties'), glyph: '\uE946', disabled: !hasFile, run: () => send('properties', item.file) },
+  ];
+  if (kindOf(item) === 'folder') list.push({ label: tr('showShortcut'), glyph: '\uE71B', run: () => send('open', `${item.loc}\\${item.name}`) });
+  list.push({ label: tr('copyCommand'), glyph: '\uE8C8', disabled: !item.cmd, run: () => { send('copy', commandText(item)); toast(tr('copied')); } });
+  list.push({ sep: true });
+  list.push({ label: tr('deleteItem'), glyph: '\uE74D', danger: true, run: () => askDelete(item) });
+  return list;
+}
+
+// ---- menu ----
+let menuFrom = null;  // what had the focus when the menu opened
+// At { x, y } (a right click) or under { anchor } (the ⋯ button), kept inside the window.
+function openMenu(item, at) {
+  closeMenu();
+  menuFrom = document.activeElement;
+  for (const a of actionsFor(item)) {
+    if (a.sep) { menuEl.append(el('div', 'menu-sep')); continue; }
+    const b = button(a.label, a.glyph, a.danger ? 'menu-item danger' : 'menu-item');
+    b.setAttribute('role', 'menuitem');
+    b.disabled = !!a.disabled;
+    b.addEventListener('click', () => { closeMenu(false); a.run(); });
+    menuEl.append(b);
+  }
+  menuEl.hidden = false;
+  const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
+  let x, y;
+  if (at.anchor) {
+    const r = at.anchor.getBoundingClientRect();
+    x = r.right - w;
+    y = r.bottom + 4 + h <= innerHeight - 4 ? r.bottom + 4 : r.top - 4 - h;
+  } else {
+    x = at.x;
+    y = at.y + h <= innerHeight - 4 ? at.y : at.y - h;
+  }
+  menuEl.style.left = `${Math.max(4, Math.min(x, innerWidth - w - 4))}px`;
+  menuEl.style.top = `${Math.max(4, y)}px`;
+  const first = menuEl.querySelector('.menu-item:not(:disabled)');
+  if (first) first.focus({ focusVisible: false });
+}
+function closeMenu(refocus = true) {
+  if (menuEl.hidden) return;
+  menuEl.hidden = true;
+  menuEl.textContent = '';
+  if (refocus && menuFrom && document.contains(menuFrom)) menuFrom.focus();
+  menuFrom = null;
+}
+function menuKeys(e) {
+  const items = [...menuEl.querySelectorAll('.menu-item:not(:disabled)')];
+  const at = items.indexOf(document.activeElement);
+  if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); items[(at + 1) % items.length].focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
+}
+addEventListener('mousedown', e => { if (!menuEl.hidden && !menuEl.contains(e.target)) closeMenu(false); }, true);
+addEventListener('resize', () => closeMenu(false));
+addEventListener('blur', () => closeMenu(false));
+listEl.addEventListener('scroll', () => closeMenu(false));
+
+// ---- toast ----
+let toastTimer = 0;
+function toast(text, action) {
+  const t = $('toast');
+  t.textContent = '';
+  t.append(el('span', '', text));
+  if (action) {
+    const b = el('button', 'link', action.label);
+    b.addEventListener('click', () => { hideToast(); action.run(); });
+    t.append(b);
+  }
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, action ? 10000 : 4000);
+}
+function hideToast() { $('toast').hidden = true; }
+
+// ---- dialogs ----
+let dialogFrom = null;
+// { title, text: [a paragraph, or { mono: a path }], content: node, buttons: [{ label, glyph, kind, run, focus } or { left: text }] }
+function openDialog({ title, text = [], content = null, buttons }) {
+  closeMenu(false);
+  if ($('dialog-back').hidden) dialogFrom = document.activeElement;
+  const box = $('dialog');
+  box.textContent = '';
+  box.append(el('h2', '', title));
+  for (const t of text) box.append(typeof t === 'string' ? el('p', '', t) : el('p', 'mono', t.mono));
+  if (content) box.append(content);
+  const foot = el('div', 'dialog-foot');
+  let first = null;
+  for (const b of buttons) {
+    if (b.left !== undefined) { foot.append(el('span', 'left', b.left)); continue; }
+    const btn = button(b.label, b.glyph, b.kind ? `btn ${b.kind}` : 'btn');
+    btn.addEventListener('click', () => { closeDialog(); if (b.run) b.run(); });
+    foot.append(btn);
+    if (b.focus || !first) first = btn;  // the one marked focus, else the first
+  }
+  box.append(foot);
+  $('dialog-back').hidden = false;
+  if (first) first.focus();
+}
+function closeDialog() {
+  if ($('dialog-back').hidden) return;
+  $('dialog-back').hidden = true;
+  S.dialog = '';
+  if (dialogFrom && document.contains(dialogFrom)) dialogFrom.focus();
+  dialogFrom = null;
+}
+
+function selectField(label, options, value, onChange) {
+  const f = el('label', 'field');
+  const sel = el('select');
+  for (const [v, text] of options) {
+    const o = el('option', '', text);
+    o.value = v;
+    sel.append(o);
+  }
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  f.append(el('span', '', label), sel);
+  return f;
+}
+
+function openSettings(focusLang) {
+  const c = document.createDocumentFragment();
+  c.append(selectField(tr('theme'), [['system', tr('themeSystem')], ['dark', tr('themeDark')], ['light', tr('themeLight')]],
+    S.settings.theme, v => setSetting('theme', v)));
+  const lang = selectField(tr('language'), [['auto', tr('langSystem')], ...Object.entries(LANGS)], S.settings.lang, v => setSetting('lang', v));
+  c.append(lang, el('p', 'note', tr('aboutOff')));
+  S.dialog = 'settings';
+  openDialog({ title: tr('settings'), content: c, buttons: [{ left: tr('version', S.version) }, { label: tr('close'), focus: true }] });
+  if (focusLang) lang.querySelector('select').focus();
+}
+
+// ---- theme, language, settings ----
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+darkQuery.addEventListener('change', () => { if (S.settings.theme === 'system') applyTheme(); });
+
+function applyTheme() {
+  const dark = S.settings.theme === 'dark' || (S.settings.theme === 'system' && darkQuery.matches);
+  document.documentElement.classList.toggle('light', !dark);
+  send('theme', dark ? 'dark' : 'light', getComputedStyle(document.documentElement).getPropertyValue('--chrome').trim());
+}
+
+// The page in the UI language: the words in the markup (data-t: its text, data-tip: its tooltip,
+// data-ph: a placeholder) and everything drawn with words. main.cpp is told the setting, for its own.
+function applyLanguage() {
+  setLanguage(S.settings.lang === 'auto' ? S.winLang : S.settings.lang);
+  document.documentElement.lang = uiLang === 'zh-TW' ? 'zh-Hant-TW' : 'en';
+  for (const n of document.querySelectorAll('[data-t]')) n.textContent = tr(n.dataset.t);
+  for (const n of document.querySelectorAll('[data-tip]')) n.title = tr(n.dataset.tip);
+  for (const n of document.querySelectorAll('[data-ph]')) n.placeholder = tr(n.dataset.ph);
+  for (const b of document.querySelectorAll('#filter button')) b.title = tr(`filterTips.${b.dataset.f}`);
+  send('lang', S.settings.lang);
+  updateTitle();
+  render();
+  if (S.dialog === 'settings') openSettings(true);
+}
+
+function updateTitle() {
+  const t = S.admin ? `${tr('appName')} (${tr('adminBadge')})` : tr('appName');
+  document.title = t;
+  send('title', t);
+}
+
+function setSetting(key, value) {
+  S.settings[key] = value;
+  saveSettings();
+  if (key === 'theme') applyTheme(); else if (key === 'lang') applyLanguage();
+}
+
+// ---- controls ----
+for (const b of document.querySelectorAll('#filter button')) b.addEventListener('click', () => { S.filter = b.dataset.f; render(); });
+$('q').addEventListener('input', () => { S.query = $('q').value; render(); });
+$('refresh-btn').addEventListener('click', refresh);
+$('settings-btn').addEventListener('click', () => openSettings(false));
+$('admin-bar-btn').addEventListener('click', () => send('elevate'));
+$('dialog-back').addEventListener('mousedown', e => { if (e.target === $('dialog-back')) closeDialog(); });
+
+addEventListener('keydown', e => {
+  if (!$('dialog-back').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeDialog(); }
+    return;
+  }
+  if (!menuEl.hidden) { menuKeys(e); return; }
+  const k = e.key;
+  if (k === 'F5') { e.preventDefault(); refresh(); }
+  else if (e.ctrlKey && (k === 'f' || k === 'F')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  else if (k === 'Escape' && document.activeElement === $('q') && $('q').value) {
+    e.preventDefault();
+    $('q').value = S.query = '';
+    render();
+  } else if (k === 'ContextMenu' || (e.shiftKey && k === 'F10')) {
+    const key = document.activeElement && document.activeElement.dataset.key;
+    const it = key && key.startsWith('row:') && itemById(key.slice(4));
+    if (it) { e.preventDefault(); openMenu(viewItems().find(i => i.id === it.id), { anchor: document.activeElement.querySelector('.icon-btn') }); }
+  }
+});
+addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
+
+send('ready');
+</script>
+</body>
+</html>
